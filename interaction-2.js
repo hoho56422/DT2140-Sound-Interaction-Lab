@@ -1,21 +1,21 @@
+
 //==========================================================================================
 // AUDIO SETUP
-//------------------------------------------------------------------------------------------
-//
-//------------------------------------------------------------------------------------------
-// Edit just where you're asked to!
-//------------------------------------------------------------------------------------------
-//
 //==========================================================================================
+
 let dspNode = null;
 let dspNodeParams = null;
 let jsonParams = null;
 
-// Change here to ("tuono") depending on your wasm file name
 const dspName = "rain";
 const instance = new FaustWasm2ScriptProcessor(dspName);
 
-// output to window or npm package module
+// Audio settings
+const startVolume = 0.15;
+const maxVolume = 0.6;
+
+const instanceName = dspName;
+
 if (typeof module === "undefined") {
     window[dspName] = instance;
 } else {
@@ -24,48 +24,56 @@ if (typeof module === "undefined") {
     module.exports = exp;
 }
 
-// The name should be the same as the WASM file, so change tuono with brass if you use brass.wasm
+//==========================================================================================
+// DSP INITIALIZATION
+//==========================================================================================
+
+let dspReady = false;
+
 rain.createDSP(audioContext, 1024)
     .then(node => {
-        dspNode = node;
-        dspNode.connect(audioContext.destination);
 
-        const startVolume = 0.15;
-        dspNode.setParamValue("/rain/volume", startVolume);
+        dspNode = node;
+
+        // IMPORTANT: Set volume to zero BEFORE connecting
+        dspNode.setParamValue("/rain/volume", 0);
         dspNode.setParamValue("/rain/density", 600);
 
-        console.log('params: ', dspNode.getParams());
+        dspNode.connect(audioContext.destination);
+
+        console.log("Rain DSP initialized");
+        console.log("Initial volume: 0");
+
         const jsonString = dspNode.getJSON();
+
         jsonParams = JSON.parse(jsonString)["ui"][0]["items"];
-        dspNodeParams = jsonParams
-        // const exampleMinMaxParam = findByAddress(dspNodeParams, "/thunder/rumble");
-        // // ALWAYS PAY ATTENTION TO MIN AND MAX, ELSE YOU MAY GET REALLY HIGH VOLUMES FROM YOUR SPEAKERS
-        // const [exampleMinValue, exampleMaxValue] = getParamMinMax(exampleMinMaxParam);
-        // console.log('Min value:', exampleMinValue, 'Max value:', exampleMaxValue);
+        dspNodeParams = jsonParams;
+
+        console.log("DSP parameters:", dspNode.getParams());
+
+        dspReady = true;
+
+    })
+    .catch(error => {
+        console.error("DSP initialization error:", error);
     });
 
 
 //==========================================================================================
 // INTERACTIONS
-//------------------------------------------------------------------------------------------
-//
-//------------------------------------------------------------------------------------------
-// Edit the next functions to create interactions
-// Decide which parameters you're using and then use playAudio to play the Audio
-//------------------------------------------------------------------------------------------
-//
 //==========================================================================================
 
 function accelerationChange(accx, accy, accz) {
-    // playAudio()
+    // Reserved for acceleration interactions
 }
 
 function rotationChange(rotx, roty, rotz) {
+    // Reserved for rotation interactions
 }
 
-
 function mousePressed() {
-    playAudio();
+    // Optional manual audio trigger
+    // playAudio();
 }
 
 function deviceMoved() {
@@ -76,89 +84,101 @@ function deviceMoved() {
 function deviceTurned() {
     threshVals[1] = turnAxis;
 }
+
 function deviceShaken() {
     shaketimer = millis();
     statusLabels[0].style("color", "pink");
-    
 }
 
+
+//==========================================================================================
+// PARAMETER FUNCTIONS
+//==========================================================================================
+
 function getMinMaxParam(address) {
-    const exampleMinMaxParam = findByAddress(dspNodeParams, address);
-    // ALWAYS PAY ATTENTION TO MIN AND MAX, ELSE YOU MAY GET REALLY HIGH VOLUMES FROM YOUR SPEAKERS
-    const [exampleMinValue, exampleMaxValue] = getParamMinMax(exampleMinMaxParam);
-    console.log('Min value:', exampleMinValue, 'Max value:', exampleMaxValue);
-    return [exampleMinValue, exampleMaxValue]
+
+    const exampleMinMaxParam = findByAddress(
+        dspNodeParams,
+        address
+    );
+
+    const [exampleMinValue, exampleMaxValue] =
+        getParamMinMax(exampleMinMaxParam);
+
+    console.log("Min value:", exampleMinValue);
+    console.log("Max value:", exampleMaxValue);
+
+    return [exampleMinValue, exampleMaxValue];
 }
+
 
 //==========================================================================================
 // AUDIO INTERACTION
-//------------------------------------------------------------------------------------------
-//
-//------------------------------------------------------------------------------------------
-// Edit here to define your audio controls 
-//------------------------------------------------------------------------------------------
-//
 //==========================================================================================
-
-
-
-
 
 let rainStopTimer = null;
 let rainGrowTimer = null;
 
 function playAudio() {
-    if (!dspNode) {
+
+    if (!dspNode || !dspReady) {
+        console.log("DSP is not ready");
         return;
     }
 
-    if (audioContext.state === 'suspended') {
+    if (audioContext.state === "suspended") {
+        console.log("AudioContext is suspended");
         return;
     }
 
-    // Stop previous timers
+    // Stop previous audio timers
     clearInterval(rainGrowTimer);
     clearTimeout(rainStopTimer);
 
-    // Set rain density
+    // Configure rain sound
     dspNode.setParamValue("/rain/density", 100);
-
-    // Start with no sound
     dspNode.setParamValue("/rain/volume", 0);
+
+    console.log("Rain triggered!");
 
     const startTime = performance.now();
     const duration = 2000;
-    const maxVolume = 0.6;
 
     // Gradually increase volume
     rainGrowTimer = setInterval(() => {
 
         const elapsed = performance.now() - startTime;
 
-        const progress = Math.min(elapsed / duration, 1);
+        const progress = Math.min(
+            elapsed / duration,
+            1
+        );
 
-        
-        const volume = startVolume + progress * (maxVolume - startVolume);
+        const volume = startVolume +
+            progress * (maxVolume - startVolume);
 
         dspNode.setParamValue("/rain/volume", volume);
 
-        // Stop increasing after 2 seconds
+        // Finish growing
         if (progress >= 1) {
 
             clearInterval(rainGrowTimer);
 
-            // Keep the maximum volume briefly
+            // Stop after 300 ms
             rainStopTimer = setTimeout(() => {
+
                 if (dspNode) {
                     dspNode.setParamValue("/rain/volume", 0);
+                    console.log("Rain stopped");
                 }
+
             }, 300);
         }
 
     }, 50);
 }
 
-//==========================================================================================
+
 //==========================================================================================
 // FREE FALL DETECTION
 //==========================================================================================
@@ -169,22 +189,36 @@ let freeFallStart = null;
 // Prevent repeated triggers
 let lastFallTrigger = -Infinity;
 
-// Minimum detected free-fall duration (milliseconds)
+// Minimum free-fall duration
 const minFallDuration = 50;
 
-// Listen to the phone's motion sensor
+// Free-fall acceleration threshold (m/s²)
+const freeFallThreshold = 3;
+
+// Cooldown time (milliseconds)
+const triggerCooldown = 3000;
+
+
+//==========================================================================================
+// MOTION SENSOR
+//==========================================================================================
+
 window.addEventListener("devicemotion", function(event) {
 
     const acc = event.accelerationIncludingGravity;
 
-    if (!acc ||
+    // Check sensor data
+    if (
+        !acc ||
         !Number.isFinite(acc.x) ||
         !Number.isFinite(acc.y) ||
-        !Number.isFinite(acc.z)) {
+        !Number.isFinite(acc.z)
+    ) {
+        console.log("Invalid motion sensor data");
         return;
     }
 
-    // Total acceleration from all three axes
+    // Calculate total acceleration
     const totalAcceleration = Math.sqrt(
         acc.x * acc.x +
         acc.y * acc.y +
@@ -193,11 +227,23 @@ window.addEventListener("devicemotion", function(event) {
 
     const now = performance.now();
 
-    // Detect when the phone is almost weightless
-    if (totalAcceleration < 3) {
+    // Debug: Show acceleration
+    console.log(
+        "Acceleration:",
+        totalAcceleration.toFixed(2),
+        "m/s²"
+    );
+
+
+    // Detect free fall
+    if (totalAcceleration < freeFallThreshold) {
 
         if (freeFallStart === null) {
+
             freeFallStart = now;
+
+            console.log("Free fall started");
+
         }
 
     } else {
@@ -209,20 +255,30 @@ window.addEventListener("devicemotion", function(event) {
 
             freeFallStart = null;
 
-            // Trigger rain after a sufficiently long free fall
+            console.log(
+                "Free fall duration:",
+                fallDuration.toFixed(0),
+                "ms"
+            );
+
+            // Check trigger conditions
             if (
                 fallDuration >= minFallDuration &&
-                now - lastFallTrigger > 3000
+                now - lastFallTrigger > triggerCooldown
             ) {
 
                 lastFallTrigger = now;
 
-                console.log("Free fall detected!");
+                console.log("FREE FALL DETECTED!");
 
                 playAudio();
+
             }
         }
     }
+
 });
+
+//==========================================================================================
 // END
 //==========================================================================================
